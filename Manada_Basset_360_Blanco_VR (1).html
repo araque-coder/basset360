@@ -1,0 +1,1119 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Manada Basset 360° · Estudio Blanco VR</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;800&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #ffffff;
+        color: #1f242c;
+        font-family: 'Montserrat', sans-serif;
+        user-select: none;
+      }
+
+      /* Barra de controles compacta */
+      #controles-movil {
+        position: fixed;
+        bottom: max(12px, env(safe-area-inset-bottom));
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 1000;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: nowrap;
+        max-width: calc(100vw - 16px);
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: 4px 6px;
+        box-sizing: border-box;
+        border: 1px solid rgba(31, 36, 44, 0.14);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.85);
+        backdrop-filter: blur(12px);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+      }
+      #controles-movil::-webkit-scrollbar {
+        display: none;
+      }
+
+      .btn-hud {
+        min-height: 26px;
+        padding: 4px 9px;
+        border: 1px solid #1f242c;
+        border-radius: 999px;
+        background: #1f242c;
+        color: #ffffff;
+        font-family: 'Montserrat', sans-serif;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        pointer-events: auto;
+      }
+      .btn-hud:hover {
+        background: #374151;
+      }
+      .btn-hud:active {
+        transform: scale(0.95);
+      }
+      .btn-hud.secundario {
+        background: rgba(255, 255, 255, 0.9);
+        border-color: rgba(31, 36, 44, 0.2);
+        color: #1f242c;
+      }
+      .btn-hud.secundario:hover {
+        border-color: #1f242c;
+        background: #f3f4f6;
+      }
+      .btn-hud.activo {
+        background: #0284c7;
+        border-color: #0284c7;
+        color: #ffffff;
+      }
+
+      /* Joystick táctil virtual compacto */
+      #joystick-zona {
+        position: fixed;
+        bottom: 54px;
+        left: 14px;
+        width: 84px;
+        height: 84px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(255, 255, 255, 0.85) 0%, rgba(243, 244, 246, 0.92) 100%);
+        border: 1px solid rgba(31, 36, 44, 0.22);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.1);
+        backdrop-filter: blur(10px);
+        z-index: 1001;
+        touch-action: none;
+        user-select: none;
+        display: none;
+        align-items: center;
+        justify-content: center;
+      }
+      #joystick-zona.visible { display: flex; }
+      #joystick-zona::before {
+        content: '';
+        position: absolute;
+        width: 54px;
+        height: 54px;
+        border-radius: 50%;
+        border: 1px dashed rgba(31, 36, 44, 0.22);
+        pointer-events: none;
+      }
+      #joystick-pomo {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: #1f242c;
+        border: 1.5px solid #ffffff;
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+        pointer-events: none;
+        transform: translate(0px, 0px);
+        transition: transform 0.06s ease-out;
+      }
+      #joystick-zona.activo #joystick-pomo {
+        transition: none;
+        background: #0284c7;
+      }
+
+      @media (hover: none) and (pointer: coarse) {
+        #joystick-zona { display: flex; }
+      }
+    </style>
+
+    <script>
+      // =========================================================================
+      // 1. DESPLAZAMIENTO CONTINUO CON JOYSTICKS VIVE XR / QUEST / MÓVIL / WASD
+      // =========================================================================
+      AFRAME.registerComponent('vive-locomotion', {
+        schema: {
+          speed: { type: 'number', default: 3.4 },
+          turnSpeed: { type: 'number', default: 80 }
+        },
+        init: function () {
+          this.axesLeft = [0, 0, 0, 0];
+          this.axesRight = [0, 0, 0, 0];
+          this.dirVector = new THREE.Vector3();
+          this.sideVector = new THREE.Vector3();
+          this.upVector = new THREE.Vector3(0, 1, 0);
+
+          this.el.sceneEl.addEventListener('axismove', (evt) => {
+            const target = evt.target;
+            const detail = evt.detail;
+            if (!detail || !detail.axis) return;
+
+            const handAttr = target.getAttribute('laser-controls') || target.getAttribute('oculus-touch-controls') || {};
+            const hand = handAttr.hand || (target.id && target.id.includes('left') ? 'left' : 'right');
+
+            if (hand === 'left') {
+              this.axesLeft = detail.axis.slice();
+            } else {
+              this.axesRight = detail.axis.slice();
+            }
+          });
+        },
+        tick: function (time, delta) {
+          if (!delta) return;
+          const dt = Math.min(delta / 1000, 0.1);
+
+          const lx = Math.abs(this.axesLeft[2] || 0) > 0.15 ? this.axesLeft[2] : (Math.abs(this.axesLeft[0] || 0) > 0.15 ? this.axesLeft[0] : 0);
+          const ly = Math.abs(this.axesLeft[3] || 0) > 0.15 ? this.axesLeft[3] : (Math.abs(this.axesLeft[1] || 0) > 0.15 ? this.axesLeft[1] : 0);
+
+          const rx = Math.abs(this.axesRight[2] || 0) > 0.15 ? this.axesRight[2] : (Math.abs(this.axesRight[0] || 0) > 0.15 ? this.axesRight[0] : 0);
+          const ry = Math.abs(this.axesRight[3] || 0) > 0.15 ? this.axesRight[3] : (Math.abs(this.axesRight[1] || 0) > 0.15 ? this.axesRight[1] : 0);
+
+          const cam = this.el.querySelector('[camera]');
+          if (!cam) return;
+
+          const touchInput = window.mobileMoveInput || { x: 0, y: 0 };
+          const vrForward = -(ly !== 0 ? ly : ry);
+          const vrStrafe = lx;
+
+          const moveForward = vrForward !== 0 ? vrForward : -touchInput.y;
+          const moveStrafe = vrStrafe !== 0 ? vrStrafe : touchInput.x;
+
+          if (moveForward !== 0 || moveStrafe !== 0) {
+            cam.object3D.getWorldDirection(this.dirVector);
+            this.dirVector.y = 0;
+            if (this.dirVector.lengthSq() > 0.0001) {
+              this.dirVector.normalize();
+              this.dirVector.negate();
+            }
+
+            this.sideVector.crossVectors(this.dirVector, this.upVector).normalize();
+
+            const rigPos = this.el.object3D.position;
+            rigPos.addScaledVector(this.dirVector, moveForward * this.data.speed * dt);
+            rigPos.addScaledVector(this.sideVector, moveStrafe * this.data.speed * dt);
+          }
+
+          if (rx !== 0) {
+            this.el.object3D.rotation.y -= THREE.MathUtils.degToRad(rx * this.data.turnSpeed * dt);
+          }
+        }
+      });
+
+      // =========================================================================
+      // 2. MANADA DE PERROS BASSET 3D CORRIENDO EN 360° SOBRE ESTUDIO BLANCO
+      // =========================================================================
+      AFRAME.registerComponent('basset-pack-360', {
+        schema: {
+          count: { type: 'int', default: 12 },
+          speedMode: { type: 'int', default: 1 }
+        },
+        init: function () {
+          this.TAU = Math.PI * 2;
+          this.GRAVITY = 18.5;
+          this.JUMP_HEIGHT = 1.35;
+          this.legOffsets = { nf: 0, ff: 0.55, nb: 2.6, fb: 3.15 };
+          this.speedModes = [
+            { label: '🐾 PASEO', speed: 2.1 },
+            { label: '🐾 TROTE', speed: 3.6 },
+            { label: '🐾 GALOPE', speed: 5.5 }
+          ];
+
+          this.dogs = [];
+          this.puffs = [];
+          this.vrBubbles = [];
+          this.soundOn = true;
+          this.actx = null;
+
+          this.initMaterialsAndGeometries();
+          this.rebuildPack(this.data.count);
+
+          window.bassetPackSystem = this;
+        },
+        rand: function (a, b) {
+          return a + Math.random() * (b - a);
+        },
+        clamp: function (v, a = 0, b = 1) {
+          return Math.min(b, Math.max(a, v));
+        },
+        lerp: function (a, b, t) {
+          return a + (b - a) * t;
+        },
+        initMaterialsAndGeometries: function () {
+          this.MAT = {
+            cream:      new THREE.MeshStandardMaterial({ color: 0xeae6d9, roughness: 0.72, metalness: 0.02 }),
+            creamWarm:  new THREE.MeshStandardMaterial({ color: 0xe3dccb, roughness: 0.72, metalness: 0.02 }),
+            brown:      new THREE.MeshStandardMaterial({ color: 0xa5856e, roughness: 0.72, metalness: 0.02 }),
+            brownDark:  new THREE.MeshStandardMaterial({ color: 0x8c6d56, roughness: 0.72, metalness: 0.02 }),
+            far:        new THREE.MeshStandardMaterial({ color: 0xbfbbaf, roughness: 0.76, metalness: 0.02 }),
+            nose:       new THREE.MeshStandardMaterial({ color: 0x2b2826, roughness: 0.35, metalness: 0.08 }),
+            white:      new THREE.MeshStandardMaterial({ color: 0xfaf9f8, roughness: 0.25 }),
+            dark:       new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.20 }),
+            shine:      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+            mouth:      new THREE.MeshStandardMaterial({ color: 0x5b3a35, roughness: 0.85 }),
+            tongue:     new THREE.MeshStandardMaterial({ color: 0xd9847c, roughness: 0.55 }),
+            dust:       new THREE.MeshBasicMaterial({ color: 0xd2cbc0, transparent: true, opacity: 0.65 }),
+            shadow:     new THREE.MeshBasicMaterial({ color: 0xd8d8dc, transparent: true, opacity: 0.55, depthWrite: false })
+          };
+
+          this.GEO = {
+            torsoCore: new THREE.CylinderGeometry(0.41, 0.43, 1.38, 22),
+            chest:     new THREE.SphereGeometry(0.43, 22, 16),
+            rump:      new THREE.SphereGeometry(0.42, 22, 16),
+            spotRump:  new THREE.SphereGeometry(0.428, 20, 14),
+            spotSh:    new THREE.SphereGeometry(0.24, 16, 12),
+            spotSide:  new THREE.SphereGeometry(0.27, 16, 12),
+            spotNeck:  new THREE.SphereGeometry(0.28, 16, 12),
+            cranium:   new THREE.SphereGeometry(0.35, 20, 16),
+            upMuzzle:  new THREE.CylinderGeometry(0.18, 0.27, 0.56, 18),
+            muzTip:    new THREE.SphereGeometry(0.185, 16, 12),
+            nose:      new THREE.SphereGeometry(0.125, 16, 12),
+            mouthIn:   new THREE.SphereGeometry(0.16, 12, 10),
+            lowJaw:    new THREE.CylinderGeometry(0.13, 0.19, 0.46, 14),
+            jawTip:    new THREE.SphereGeometry(0.135, 12, 10),
+            tongue:    new THREE.SphereGeometry(0.11, 12, 10),
+            sclera:    new THREE.SphereGeometry(0.095, 14, 10),
+            iris:      new THREE.SphereGeometry(0.080, 12, 10),
+            pupil:     new THREE.SphereGeometry(0.064, 12, 10),
+            shine:     new THREE.SphereGeometry(0.024, 8, 6),
+            ear:       new THREE.SphereGeometry(0.18, 16, 14),
+            tailTip:   new THREE.SphereGeometry(0.068, 10, 8),
+            legCyl:    new THREE.CylinderGeometry(0.125, 0.135, 0.36, 14),
+            paw:       new THREE.SphereGeometry(0.155, 14, 10),
+            puff:      new THREE.SphereGeometry(1, 8, 6),
+            shadow:    new THREE.CircleGeometry(1.0, 24)
+          };
+
+          const tailCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Vector3(-0.18, 0.14, 0),
+            new THREE.Vector3(-0.24, 0.42, 0),
+            new THREE.Vector3(-0.12, 0.68, 0)
+          ]);
+          this.GEO.tailTube = new THREE.TubeGeometry(tailCurve, 14, 0.068, 10, false);
+        },
+        createBubbleSprite: function (text) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 512;
+          canvas.height = 256;
+          const ctx = canvas.getContext('2d');
+
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#1f242c';
+          ctx.lineWidth = 10;
+
+          const x = 46, y = 26, w = 420, h = 136, r = 36;
+          ctx.beginPath();
+          ctx.moveTo(x + r, y);
+          ctx.lineTo(x + w - r, y);
+          ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+          ctx.lineTo(x + w, y + h - r);
+          ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+          ctx.lineTo(286, y + h);
+          ctx.lineTo(256, y + h + 42);
+          ctx.lineTo(226, y + h);
+          ctx.lineTo(x + r, y + h);
+          ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+          ctx.lineTo(x, y + r);
+          ctx.quadraticCurveTo(x, y, x + r, y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#1f242c';
+          ctx.font = '800 54px Montserrat, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, 256, y + h / 2 + 4);
+
+          const tex = new THREE.CanvasTexture(canvas);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+          const sprite = new THREE.Sprite(mat);
+          sprite.scale.set(1.15, 0.575, 1);
+          return { sprite, tex, mat };
+        },
+        createBassetDog: function (index, total) {
+          const ringIndex = index % 4;
+          const baseRadii = [2.4, 3.8, 5.4, 7.1];
+          const radius = baseRadii[ringIndex] + this.rand(-0.22, 0.22);
+          const direction = (ringIndex === 2) ? -1 : 1;
+          const scale = this.rand(0.76, 1.08);
+          const coatBase = (index % 3 === 0) ? this.MAT.creamWarm : this.MAT.cream;
+          const spotBase = (index % 4 === 1) ? this.MAT.brownDark : this.MAT.brown;
+
+          const shadowMesh = new THREE.Mesh(this.GEO.shadow, this.MAT.shadow);
+          shadowMesh.rotation.x = -Math.PI / 2;
+          shadowMesh.position.y = 0.004;
+          shadowMesh.scale.set(1.25 * scale, 0.62 * scale, 1);
+          this.el.object3D.add(shadowMesh);
+
+          const dogEntity = document.createElement('a-entity');
+          dogEntity.setAttribute('class', 'pulsable');
+
+          const dogRoot = dogEntity.object3D;
+          const squashGroup = new THREE.Group();
+          const bodyPivot = new THREE.Group();
+          dogRoot.add(squashGroup);
+          squashGroup.add(bodyPivot);
+          dogRoot.scale.setScalar(scale);
+
+          const dogData = {
+            id: index,
+            entity: dogEntity,
+            root: dogRoot,
+            shadow: shadowMesh,
+            squashGroup,
+            bodyPivot,
+            scale,
+            radius,
+            direction,
+            orbitAngle: (index / total) * this.TAU + this.rand(-0.25, 0.25),
+            speedFactor: this.rand(0.84, 1.2),
+            phase: this.rand(0, this.TAU),
+            h: 0,
+            vh: 0,
+            air: false,
+            airBlend: 0,
+            squash: 0,
+            sqV: 0,
+            dustAcc: this.rand(0, 1.2),
+            nextBlink: this.rand(0.5, 4.0),
+            blinkStart: -1,
+            barks: [],
+            nextAutoJump: this.rand(4.0, 12.0),
+            nextAutoBark: this.rand(5.0, 15.0),
+            headTiltPhase: this.rand(0, this.TAU)
+          };
+
+          dogEntity.addEventListener('click', (evt) => {
+            if (evt && evt.stopPropagation) evt.stopPropagation();
+            this.barkDog(dogData, true, true);
+            if (Math.random() < 0.5) {
+              setTimeout(() => this.barkDog(dogData, false, true), 280);
+            }
+          });
+
+          const addPart = (parent, geo, mat) => {
+            const m = new THREE.Mesh(geo, mat);
+            parent.add(m);
+            return m;
+          };
+
+          // Cuerpo
+          const torsoGroup = new THREE.Group();
+          torsoGroup.position.set(0, 0.74, 0);
+          bodyPivot.add(torsoGroup);
+
+          const torsoCore = addPart(torsoGroup, this.GEO.torsoCore, coatBase);
+          torsoCore.rotation.z = Math.PI / 2;
+
+          const chest = addPart(torsoGroup, this.GEO.chest, coatBase);
+          chest.position.set(0.68, -0.02, 0);
+          chest.scale.set(1.12, 1.02, 0.96);
+
+          const rump = addPart(torsoGroup, this.GEO.rump, coatBase);
+          rump.position.set(-0.68, 0.02, 0);
+          rump.scale.set(1.08, 1.0, 0.96);
+
+          // Manchas
+          const spotRump = addPart(torsoGroup, this.GEO.spotRump, spotBase);
+          spotRump.position.set(-0.56, 0.06, 0.02);
+          spotRump.scale.set(1.22, 0.98, 0.965);
+
+          const spotShoulderL = addPart(torsoGroup, this.GEO.spotSh, spotBase);
+          spotShoulderL.position.set(0.28, -0.08, 0.27);
+          spotShoulderL.scale.set(1.1, 1.05, 0.75);
+
+          const spotSideR = addPart(torsoGroup, this.GEO.spotSide, spotBase);
+          spotSideR.position.set(0.08, 0.08, -0.25);
+          spotSideR.scale.set(1.25, 1.0, 0.75);
+
+          if (index % 2 === 0) {
+            const spotNeck = addPart(torsoGroup, this.GEO.spotNeck, spotBase);
+            spotNeck.position.set(0.62, 0.22, 0.14);
+            spotNeck.scale.set(1.15, 0.95, 0.92);
+          }
+
+          // Cabeza y hocico
+          const headGroup = new THREE.Group();
+          headGroup.position.set(1.12, 0.96, 0);
+          bodyPivot.add(headGroup);
+          dogData.headGroup = headGroup;
+
+          const cranium = addPart(headGroup, this.GEO.cranium, coatBase);
+          cranium.scale.set(1.15, 1.02, 0.94);
+
+          const upperMuzzle = addPart(headGroup, this.GEO.upMuzzle, coatBase);
+          upperMuzzle.rotation.z = Math.PI / 2;
+          upperMuzzle.position.set(0.38, -0.02, 0);
+          upperMuzzle.scale.set(0.86, 1.0, 0.95);
+
+          const muzzleTip = addPart(headGroup, this.GEO.muzTip, coatBase);
+          muzzleTip.position.set(0.64, -0.02, 0);
+          muzzleTip.scale.set(1.05, 0.88, 0.94);
+
+          const nose = addPart(headGroup, this.GEO.nose, this.MAT.nose);
+          nose.position.set(0.75, 0.05, 0);
+          nose.scale.set(0.95, 0.92, 1.02);
+
+          const mouthInside = addPart(headGroup, this.GEO.mouthIn, this.MAT.mouth);
+          mouthInside.position.set(0.45, -0.09, 0);
+          mouthInside.scale.set(1.6, 0.45, 0.72);
+
+          const jawPivot = new THREE.Group();
+          jawPivot.position.set(0.24, -0.11, 0);
+          headGroup.add(jawPivot);
+          dogData.jawPivot = jawPivot;
+
+          const lowerJaw = addPart(jawPivot, this.GEO.lowJaw, coatBase);
+          lowerJaw.rotation.z = Math.PI / 2;
+          lowerJaw.position.set(0.21, -0.03, 0);
+          lowerJaw.scale.set(0.65, 1.0, 0.88);
+
+          const jawTip = addPart(jawPivot, this.GEO.jawTip, coatBase);
+          jawTip.position.set(0.43, -0.03, 0);
+          jawTip.scale.set(1.0, 0.68, 0.88);
+
+          const tongue = addPart(jawPivot, this.GEO.tongue, this.MAT.tongue);
+          tongue.position.set(0.27, 0.025, 0);
+          tongue.scale.set(1.65, 0.32, 0.68);
+
+          // Ojos
+          const eyePivots = [];
+          [-1, 1].forEach(side => {
+            const ep = new THREE.Group();
+            ep.position.set(0.24, 0.09, side * 0.255);
+            ep.rotation.y = side * -0.36;
+            ep.rotation.z = -0.08;
+            headGroup.add(ep);
+
+            const sclera = addPart(ep, this.GEO.sclera, this.MAT.white);
+            sclera.scale.set(0.55, 1.0, 1.0);
+
+            const iris = addPart(ep, this.GEO.iris, spotBase);
+            iris.position.x = 0.018;
+            iris.scale.set(0.55, 1.0, 1.0);
+
+            const pupil = addPart(ep, this.GEO.pupil, this.MAT.dark);
+            pupil.position.x = 0.030;
+            pupil.scale.set(0.55, 1.0, 1.0);
+
+            const shine = addPart(ep, this.GEO.shine, this.MAT.shine);
+            shine.position.set(0.056, 0.028, side * 0.022);
+
+            eyePivots.push(ep);
+          });
+          dogData.eyePivots = eyePivots;
+
+          // Orejas largas
+          const earPivots = [];
+          [-1, 1].forEach(side => {
+            const earPivot = new THREE.Group();
+            earPivot.position.set(-0.02, 0.04, side * 0.31);
+            headGroup.add(earPivot);
+
+            const earMesh = addPart(earPivot, this.GEO.ear, spotBase);
+            earMesh.position.set(-0.03, -0.44, side * 0.03);
+            earMesh.scale.set(0.95, 2.65, 0.36);
+
+            earPivots.push({ pivot: earPivot, side });
+          });
+          dogData.earPivots = earPivots;
+
+          // Cola
+          const tailPivot = new THREE.Group();
+          tailPivot.position.set(-1.02, 0.94, 0);
+          bodyPivot.add(tailPivot);
+          dogData.tailPivot = tailPivot;
+
+          addPart(tailPivot, this.GEO.tailTube, spotBase);
+          const tailTip = addPart(tailPivot, this.GEO.tailTip, spotBase);
+          tailTip.position.set(-0.12, 0.68, 0);
+
+          // 4 Patas
+          const makeLeg = (isLeft, isFront) => {
+            const pivot = new THREE.Group();
+            pivot.position.set(isFront ? 0.56 : -0.58, 0.46, isLeft ? 0.25 : -0.25);
+            bodyPivot.add(pivot);
+
+            const legMat = isLeft ? coatBase : this.MAT.far;
+            const legCyl = addPart(pivot, this.GEO.legCyl, legMat);
+            legCyl.position.set(0, -0.18, 0);
+
+            const paw = addPart(pivot, this.GEO.paw, legMat);
+            paw.position.set(0.04, -0.37, 0);
+            paw.scale.set(1.28, 0.65, 1.05);
+
+            return pivot;
+          };
+
+          dogData.legs = {
+            nf: makeLeg(true, true),
+            ff: makeLeg(false, true),
+            nb: makeLeg(true, false),
+            fb: makeLeg(false, false)
+          };
+
+          const bubbleAnchor = new THREE.Object3D();
+          bubbleAnchor.position.set(0.45, 0.65, 0);
+          headGroup.add(bubbleAnchor);
+          dogData.bubbleAnchor = bubbleAnchor;
+
+          this.el.appendChild(dogEntity);
+          return dogData;
+        },
+        rebuildPack: function (count) {
+          for (const d of this.dogs) {
+            if (d.shadow) this.el.object3D.remove(d.shadow);
+            if (d.entity && d.entity.parentNode) {
+              d.entity.parentNode.removeChild(d.entity);
+            }
+          }
+          this.dogs.length = 0;
+          for (let i = 0; i < count; i++) {
+            this.dogs.push(this.createBassetDog(i, count));
+          }
+        },
+        audio: function () {
+          if (!this.actx) {
+            const C = window.AudioContext || window.webkitAudioContext;
+            if (!C) return null;
+            this.actx = new C();
+          }
+          if (this.actx.state === 'suspended') this.actx.resume();
+          return this.actx;
+        },
+        barkSound: function (dog) {
+          if (!this.soundOn) return;
+          const ctx = this.audio();
+          if (!ctx) return;
+          const t0 = ctx.currentTime;
+          const pitch = (1.0 / dog.scale) * this.rand(0.94, 1.08);
+
+          const out = ctx.createGain();
+          out.gain.value = 0.24;
+
+          if (ctx.createStereoPanner) {
+            const panner = ctx.createStereoPanner();
+            panner.pan.value = this.clamp(dog.root.position.x / 6.5, -0.85, 0.85);
+            out.connect(panner).connect(ctx.destination);
+          } else {
+            out.connect(ctx.destination);
+          }
+
+          const osc = ctx.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(320 * pitch, t0);
+          osc.frequency.exponentialRampToValueAtTime(510 * pitch, t0 + 0.03);
+          osc.frequency.exponentialRampToValueAtTime(205 * pitch, t0 + 0.2);
+
+          const f1 = ctx.createBiquadFilter();
+          f1.type = 'bandpass';
+          f1.Q.value = 2.4;
+          f1.frequency.setValueAtTime(680, t0);
+          f1.frequency.exponentialRampToValueAtTime(1280, t0 + 0.05);
+          f1.frequency.exponentialRampToValueAtTime(580, t0 + 0.2);
+
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t0);
+          g.gain.exponentialRampToValueAtTime(1, t0 + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
+
+          osc.connect(f1).connect(g).connect(out);
+          osc.start(t0);
+          osc.stop(t0 + 0.25);
+        },
+        spawnPuff: function (pos, vel, size, life) {
+          if (this.puffs.length > 75) return;
+          const mat = this.MAT.dust.clone();
+          const mesh = new THREE.Mesh(this.GEO.puff, mat);
+          mesh.position.copy(pos);
+          mesh.scale.setScalar(size * 0.4);
+          this.el.object3D.add(mesh);
+          this.puffs.push({ mesh, mat, vel, size, age: 0, life });
+        },
+        spawnStepPuff: function (dog) {
+          const backPos = new THREE.Vector3(-0.75, 0.08, this.rand(-0.2, 0.2)).applyMatrix4(dog.root.matrixWorld);
+          backPos.y = 0.08;
+          const backDir = new THREE.Vector3(-1, 0.35, this.rand(-0.3, 0.3)).applyQuaternion(dog.root.quaternion).multiplyScalar(this.rand(0.5, 1.2));
+          this.spawnPuff(backPos, backDir, this.rand(0.11, 0.19) * dog.scale, this.rand(0.4, 0.6));
+        },
+        spawnLandPuffs: function (dog) {
+          for (let i = 0; i < 6; i++) {
+            const ang = (i / 6) * this.TAU + this.rand(-0.3, 0.3);
+            const p = new THREE.Vector3(dog.root.position.x + Math.cos(ang) * 0.32, 0.08, dog.root.position.z + Math.sin(ang) * 0.32);
+            const v = new THREE.Vector3(Math.cos(ang) * this.rand(0.9, 1.8), this.rand(0.2, 0.55), Math.sin(ang) * this.rand(0.9, 1.8));
+            this.spawnPuff(p, v, this.rand(0.14, 0.23) * dog.scale, this.rand(0.45, 0.65));
+          }
+        },
+        jumpDog: function (dog) {
+          if (dog.air) return;
+          const v0 = Math.sqrt(2 * this.GRAVITY * this.JUMP_HEIGHT);
+          dog.air = true;
+          dog.vh = v0 * this.rand(0.88, 1.12);
+          dog.squash = -0.14;
+          this.spawnLandPuffs(dog);
+        },
+        jumpAllDogs: function () {
+          this.dogs.forEach((dog, idx) => {
+            setTimeout(() => this.jumpDog(dog), idx * 55);
+          });
+        },
+        barkDog: function (dog, showText = true, withSound = true) {
+          dog.barks.push(performance.now() / 1000);
+          if (withSound) this.barkSound(dog);
+          if (showText && this.vrBubbles.length < 10) {
+            const labels = ['¡GUAU!', '¡WOOF!', '¡GUAU GUAU!', '¡ARF!'];
+            const { sprite, tex, mat } = this.createBubbleSprite(labels[Math.floor(Math.random() * labels.length)]);
+            this.el.object3D.add(sprite);
+            this.vrBubbles.push({ sprite, tex, mat, dog, age: 0, life: 1.05 });
+          }
+        },
+        barkAllDogs: function () {
+          this.dogs.forEach((dog, idx) => {
+            setTimeout(() => {
+              this.barkDog(dog, idx < 6, idx < 3);
+            }, idx * 90);
+          });
+        },
+        barkEnv: function (dog, t) {
+          let e = 0;
+          dog.barks = dog.barks.filter(b => t - b < 0.45);
+          for (const b of dog.barks) {
+            const tt = t - b;
+            let v = 0;
+            if (tt < 0.07) v = tt / 0.07;
+            else if (tt < 0.3) v = 1 - (tt - 0.07) / 0.23;
+            v = v * v * (3 - 2 * v);
+            e = Math.max(e, v);
+          }
+          return e;
+        },
+        tick: function (time, delta) {
+          if (!delta) return;
+          const t = time / 1000;
+          const dt = Math.min(0.05, Math.max(0.001, delta / 1000));
+          const v0 = Math.sqrt(2 * this.GRAVITY * this.JUMP_HEIGHT);
+          const targetLinearSpeed = this.speedModes[this.data.speedMode].speed;
+
+          for (let i = 0; i < this.dogs.length; i++) {
+            const dog = this.dogs[i];
+
+            if (t > dog.nextAutoJump) {
+              dog.nextAutoJump = t + this.rand(5.0, 14.0);
+              if (!dog.air) this.jumpDog(dog);
+            }
+            if (t > dog.nextAutoBark) {
+              dog.nextAutoBark = t + this.rand(7.0, 18.0);
+              this.barkDog(dog, true, false);
+            }
+
+            const dogLinearSpeed = targetLinearSpeed * dog.speedFactor;
+            const omega = (dogLinearSpeed / dog.radius) * dog.direction;
+            dog.orbitAngle += omega * dt;
+
+            const px = Math.cos(dog.orbitAngle) * dog.radius;
+            const pz = Math.sin(dog.orbitAngle) * dog.radius;
+
+            if (dog.air) {
+              dog.h += dog.vh * dt;
+              dog.vh -= this.GRAVITY * dt;
+              if (dog.h <= 0 && dog.vh < 0) {
+                const impact = -dog.vh;
+                dog.h = 0; dog.vh = 0; dog.air = false;
+                dog.squash = this.clamp((impact / v0) * 0.22, 0.08, 0.22);
+                this.spawnLandPuffs(dog);
+              }
+            }
+            const vyN = dog.air ? this.clamp(-dog.vh / v0, -1, 1) : 0;
+            dog.airBlend += ((dog.air ? 1 : 0) - dog.airBlend) * (1 - Math.exp(-16 * dt));
+            const air = dog.airBlend;
+
+            dog.sqV += (-280 * dog.squash - 20 * dog.sqV) * dt;
+            dog.squash += dog.sqV * dt;
+
+            dog.root.position.set(px, dog.h, pz);
+            const tx = -Math.sin(dog.orbitAngle) * dog.direction;
+            const tz = Math.cos(dog.orbitAngle) * dog.direction;
+            const rotY = Math.atan2(-tz, tx);
+            dog.root.rotation.y = rotY;
+            dog.root.rotation.x = -0.065 * dog.direction * (dogLinearSpeed / 3.6);
+
+            // Sombra en el suelo
+            dog.shadow.position.set(px, 0.004, pz);
+            dog.shadow.rotation.z = rotY;
+            const shFactor = this.clamp(1 - dog.h / 2.2, 0.45, 1);
+            dog.shadow.scale.set(1.28 * dog.scale * shFactor, 0.62 * dog.scale * shFactor, 1);
+
+            const speedNorm = this.clamp(dogLinearSpeed / 6.0);
+            const cps = (1.9 + speedNorm * 2.2) / Math.sqrt(dog.scale);
+            if (!dog.air) dog.phase += this.TAU * cps * dt;
+            const ph = dog.phase;
+
+            if (!dog.air) {
+              dog.dustAcc += dogLinearSpeed * dt;
+              if (dog.dustAcc > 1.7) {
+                dog.dustAcc = 0;
+                this.spawnStepPuff(dog);
+              }
+            }
+
+            const env = this.barkEnv(dog, t);
+
+            const legAmp = 0.56 + speedNorm * 0.24;
+            const u = (vyN + 1) / 2;
+            const airPose = {
+              nf: this.lerp(0.75, 0.30, u),
+              ff: this.lerp(0.82, 0.36, u),
+              nb: this.lerp(-0.72, -0.28, u),
+              fb: this.lerp(-0.78, -0.32, u)
+            };
+            for (const k in dog.legs) {
+              const a = ph + this.legOffsets[k];
+              const swing = legAmp * Math.sin(a);
+              const lift = 0.05 * Math.max(0, -Math.cos(a)) * (1 - air);
+              dog.legs[k].rotation.z = this.lerp(swing, airPose[k], air);
+              dog.legs[k].position.y = 0.46 + lift;
+            }
+
+            const bobY = Math.abs(Math.sin(ph + 0.3)) * 0.055 * (1 - air);
+            const pitch = Math.sin(ph + 1.1) * 0.06 * (1 - air) - 0.18 * vyN * air + 0.14 * env;
+            dog.bodyPivot.position.y = bobY;
+            dog.bodyPivot.rotation.z = pitch;
+
+            dog.headGroup.rotation.y = (0.32 * dog.direction) + Math.sin(t * 2.1 + dog.headTiltPhase) * 0.06;
+            dog.headGroup.rotation.z = 0.06 * Math.cos(ph) + 0.12 * env;
+
+            const sq = dog.squash;
+            dog.squashGroup.scale.set(
+              dog.scale * (1 + sq * 0.35),
+              dog.scale * (1 - sq),
+              dog.scale * (1 + sq * 0.35)
+            );
+
+            const wagAmp = 0.24 + 0.14 * speedNorm + 0.22 * env;
+            const wagFreq = 6.5 + 5.0 * speedNorm + 6.0 * env;
+            dog.tailPivot.rotation.x = Math.sin(t * wagFreq + i) * wagAmp;
+            dog.tailPivot.rotation.z = 0.12 * speedNorm + Math.cos(ph) * 0.08;
+
+            const earSwing = 0.34 * speedNorm + 0.16 * Math.sin(ph * 2 + 0.8) + 0.22 * env + air * 0.35;
+            for (const e of dog.earPivots) {
+              e.pivot.rotation.z = -earSwing;
+              e.pivot.rotation.x = e.side * (0.14 + 0.08 * Math.abs(Math.sin(ph)));
+            }
+
+            if (t > dog.nextBlink) { dog.blinkStart = t; dog.nextBlink = t + this.rand(2.0, 5.0); }
+            let eyeScaleY = 1;
+            const b = (t - dog.blinkStart) / 0.14;
+            if (b >= 0 && b <= 1) eyeScaleY = 1 - 0.92 * Math.sin(Math.PI * b);
+            for (const ep of dog.eyePivots) ep.scale.y = eyeScaleY;
+
+            let jawAngle = 0.44 * env;
+            if (speedNorm > 0.65) jawAngle = Math.max(jawAngle, 0.12 + 0.06 * Math.sin(ph * 2));
+            dog.jawPivot.rotation.z = -jawAngle;
+          }
+
+          // Partículas de polvo
+          for (let i = this.puffs.length - 1; i >= 0; i--) {
+            const p = this.puffs[i];
+            p.age += dt;
+            if (p.age >= p.life) {
+              this.el.object3D.remove(p.mesh);
+              p.mat.dispose();
+              this.puffs.splice(i, 1);
+              continue;
+            }
+            const k = p.age / p.life;
+            p.mesh.position.addScaledVector(p.vel, dt);
+            p.mesh.scale.setScalar(p.size * this.lerp(0.4, 1.7, k));
+            p.mat.opacity = 0.65 * (1 - k);
+          }
+
+          // Bocadillos 3D "¡GUAU!" sobre los perros
+          for (let i = this.vrBubbles.length - 1; i >= 0; i--) {
+            const vb = this.vrBubbles[i];
+            vb.age += dt;
+            if (vb.age >= vb.life) {
+              this.el.object3D.remove(vb.sprite);
+              vb.tex.dispose();
+              vb.mat.dispose();
+              this.vrBubbles.splice(i, 1);
+              continue;
+            }
+            vb.dog.bubbleAnchor.getWorldPosition(vb.sprite.position);
+            vb.sprite.position.y += 0.25 + (vb.age / vb.life) * 0.25;
+            const fade = vb.age > vb.life * 0.7 ? 1 - (vb.age - vb.life * 0.7) / (vb.life * 0.3) : 1;
+            vb.mat.opacity = this.clamp(fade);
+          }
+        }
+      });
+    </script>
+  </head>
+
+  <body>
+    <div id="joystick-zona" aria-label="Joystick táctil de desplazamiento">
+      <div id="joystick-pomo"></div>
+    </div>
+
+    <div id="controles-movil">
+      <button id="btn-gyro" class="btn-hud" onclick="activarGiroscopioMovil()">
+        🧭 GIRO
+      </button>
+      <button id="btn-joystick" class="btn-hud secundario" onclick="toggleJoystickTactil()">
+        🕹️ JOY
+      </button>
+      <button id="btn-perros-count" class="btn-hud secundario" onclick="cambiarCantidadPerros()">
+        🐕 12
+      </button>
+      <button id="btn-perros-ritmo" class="btn-hud secundario" onclick="cambiarRitmoPerros()">
+        🐾 TROTE
+      </button>
+      <button class="btn-hud secundario" onclick="saltarManada()">
+        ⬆️ SALTAR
+      </button>
+      <button class="btn-hud secundario" onclick="ladrarManada()">
+        🔊 LADRAR
+      </button>
+      <button class="btn-hud secundario" onclick="centrarPosicion()">
+        ↺
+      </button>
+    </div>
+
+    <a-scene
+      id="escena-principal"
+      cursor="rayOrigin: mouse"
+      raycaster="objects: .pulsable"
+      webxr="optionalFeatures: hit-test, local-floor;"
+      renderer="antialias: true; colorManagement: true; alpha: false"
+      fog="type: exponential; color: #ffffff; density: 0.032"
+    >
+      <!-- ENTORNO BLANCO INFINITO SIN ELEMENTOS EXTRA -->
+      <a-sky color="#ffffff" hide-on-enter-ar></a-sky>
+
+      <!-- Suelo blanco continuo interactivo (al pulsar saltan los perros) -->
+      <a-plane
+        class="pulsable"
+        position="0 0 0"
+        rotation="-90 0 0"
+        width="120"
+        height="120"
+        material="color: #ffffff; shader: flat"
+        onclick="saltarManada()"
+        hide-on-enter-ar
+      ></a-plane>
+
+      <!-- Iluminación limpia de estudio -->
+      <a-light type="ambient" color="#ffffff" intensity="1.05"></a-light>
+      <a-light type="directional" position="3 9 5" color="#ffffff" intensity="0.65"></a-light>
+      <a-light type="directional" position="-4 6 -3" color="#f8fafc" intensity="0.35"></a-light>
+
+      <!-- CÁMARA + MANDOS VR (VIVE XR / QUEST) CON DESPLAZAMIENTO CONTINUO -->
+      <a-entity id="rig" position="0 0 0" vive-locomotion="speed: 3.4; turnSpeed: 80">
+        <a-camera
+          id="camara-principal"
+          position="0 1.6 0"
+          look-controls="pointerLockEnabled: false; magicWindowTrackingEnabled: true; touchEnabled: true"
+          wasd-controls="acceleration: 24"
+        ></a-camera>
+        <a-entity
+          id="mando-derecho"
+          laser-controls="hand: right"
+          raycaster="objects: .pulsable; far: 25"
+          line="color: #1f242c; opacity: 0.85"
+        ></a-entity>
+        <a-entity
+          id="mando-izquierdo"
+          laser-controls="hand: left"
+          raycaster="objects: .pulsable; far: 25"
+          line="color: #1f242c; opacity: 0.85"
+        ></a-entity>
+      </a-entity>
+
+      <!-- MANADA DE PERROS BASSET 3D CORRIENDO EN 360° ALREDEDOR DE TI -->
+      <a-entity id="manada-basset" basset-pack-360="count: 12; speedMode: 1"></a-entity>
+    </a-scene>
+
+    <script>
+      const opcionesCantidad = [6, 12, 20, 28];
+      let idxCantidad = 1;
+
+      function cambiarCantidadPerros() {
+        if (!window.bassetPackSystem) return;
+        window.bassetPackSystem.audio();
+        idxCantidad = (idxCantidad + 1) % opcionesCantidad.length;
+        const nuevoTotal = opcionesCantidad[idxCantidad];
+        window.bassetPackSystem.rebuildPack(nuevoTotal);
+
+        const btn = document.getElementById('btn-perros-count');
+        if (btn) btn.textContent = '🐕 ' + nuevoTotal;
+      }
+
+      function cambiarRitmoPerros() {
+        if (!window.bassetPackSystem) return;
+        window.bassetPackSystem.audio();
+        const sys = window.bassetPackSystem;
+        sys.data.speedMode = (sys.data.speedMode + 1) % sys.speedModes.length;
+
+        const btn = document.getElementById('btn-perros-ritmo');
+        if (btn) btn.textContent = sys.speedModes[sys.data.speedMode].label;
+      }
+
+      function saltarManada() {
+        if (!window.bassetPackSystem) return;
+        window.bassetPackSystem.audio();
+        window.bassetPackSystem.jumpAllDogs();
+      }
+
+      function ladrarManada() {
+        if (!window.bassetPackSystem) return;
+        window.bassetPackSystem.audio();
+        window.bassetPackSystem.barkAllDogs();
+      }
+
+      function centrarPosicion() {
+        const rig = document.querySelector('#rig');
+        if (rig) {
+          rig.setAttribute('position', '0 0 0');
+          rig.setAttribute('rotation', '0 0 0');
+        }
+      }
+
+      function activarGiroscopioMovil() {
+        const btn = document.getElementById('btn-gyro');
+        const cam = document.querySelector('#camara-principal');
+
+        const habilitarTracking = () => {
+          if (cam) {
+            cam.setAttribute('look-controls', 'magicWindowTrackingEnabled', true);
+            cam.setAttribute('look-controls', 'touchEnabled', true);
+          }
+          btn.textContent = '✓ GIRO';
+          btn.classList.add('activo');
+        };
+
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+          DeviceOrientationEvent.requestPermission()
+            .then((response) => {
+              if (response === 'granted') habilitarTracking();
+              else btn.textContent = '⚠️ DEDO';
+            })
+            .catch(() => habilitarTracking());
+        } else {
+          habilitarTracking();
+        }
+      }
+
+      window.mobileMoveInput = { x: 0, y: 0 };
+
+      function toggleJoystickTactil() {
+        const zona = document.getElementById('joystick-zona');
+        const btn = document.getElementById('btn-joystick');
+        if (!zona) return;
+        const visible = zona.classList.toggle('visible');
+        if (btn) btn.classList.toggle('activo', visible);
+      }
+
+      function inicializarJoystickTactil() {
+        const zona = document.getElementById('joystick-zona');
+        const pomo = document.getElementById('joystick-pomo');
+        if (!zona || !pomo) return;
+
+        let activeTouchId = null;
+        let isMouseDown = false;
+        const maxRadio = 26;
+
+        const actualizarDesdePunto = (clientX, clientY) => {
+          const rect = zona.getBoundingClientRect();
+          const centerX = rect.left + rect.width / 2;
+          const centerY = rect.top + rect.height / 2;
+
+          let dx = clientX - centerX;
+          let dy = clientY - centerY;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist > maxRadio) {
+            dx = (dx / dist) * maxRadio;
+            dy = (dy / dist) * maxRadio;
+          }
+
+          pomo.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+          const normX = dx / maxRadio;
+          const normY = dy / maxRadio;
+          window.mobileMoveInput.x = Math.abs(normX) > 0.12 ? normX : 0;
+          window.mobileMoveInput.y = Math.abs(normY) > 0.12 ? normY : 0;
+        };
+
+        const resetearJoystick = () => {
+          activeTouchId = null;
+          isMouseDown = false;
+          zona.classList.remove('activo');
+          pomo.style.transform = 'translate(0px, 0px)';
+          window.mobileMoveInput.x = 0;
+          window.mobileMoveInput.y = 0;
+        };
+
+        zona.addEventListener('touchstart', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (activeTouchId === null && e.changedTouches.length > 0) {
+            const t = e.changedTouches[0];
+            activeTouchId = t.identifier;
+            zona.classList.add('activo');
+            actualizarDesdePunto(t.clientX, t.clientY);
+          }
+        }, { passive: false });
+
+        window.addEventListener('touchmove', (e) => {
+          if (activeTouchId === null) return;
+          for (let i = 0; i < e.changedTouches.length; i++) {
+            const t = e.changedTouches[i];
+            if (t.identifier === activeTouchId) {
+              actualizarDesdePunto(t.clientX, t.clientY);
+              break;
+            }
+          }
+        }, { passive: true });
+
+        const onTouchEnd = (e) => {
+          if (activeTouchId === null) return;
+          for (let i = 0; i < e.changedTouches.length; i++) {
+            if (e.changedTouches[i].identifier === activeTouchId) {
+              resetearJoystick();
+              break;
+            }
+          }
+        };
+
+        window.addEventListener('touchend', onTouchEnd);
+        window.addEventListener('touchcancel', onTouchEnd);
+
+        zona.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          isMouseDown = true;
+          zona.classList.add('activo');
+          actualizarDesdePunto(e.clientX, e.clientY);
+        });
+
+        window.addEventListener('mousemove', (e) => {
+          if (isMouseDown) actualizarDesdePunto(e.clientX, e.clientY);
+        });
+
+        window.addEventListener('mouseup', () => {
+          if (isMouseDown) resetearJoystick();
+        });
+      }
+
+      window.addEventListener('load', () => {
+        inicializarJoystickTactil();
+      });
+    </script>
+  </body>
+</html>
